@@ -2,14 +2,14 @@ package com.parsa.savepdf
 
 import android.app.Activity
 import android.content.Intent
+import android.graphics.Bitmap
 import android.os.Bundle
-import android.print.PdfExporter
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.ViewGroup
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import java.io.File
@@ -17,6 +17,7 @@ import java.io.File
 class ShareActivity : Activity() {
 
     private lateinit var web: WebView
+    private lateinit var status: TextView
     private val export = Runnable { doExport() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -24,29 +25,31 @@ class ShareActivity : Activity() {
         val text = intent.getStringExtra(Intent.EXTRA_TEXT)
         if (text.isNullOrBlank()) { finish(); return }
 
-        val frame = FrameLayout(this)
+        // must be called before the first WebView is created
+        WebView.enableSlowWholeDocumentDraw()
+
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        status = TextView(this).apply {
+            this.text = "Loading page…"
+            textSize = 16f
+            gravity = Gravity.CENTER
+            setPadding(16, 24, 16, 24)
+        }
+        root.addView(status)
         web = WebView(this)
-        frame.addView(web, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-        frame.addView(
-            TextView(this).apply {
-                this.text = "Creating PDF…"
-                textSize = 18f
-                gravity = Gravity.CENTER
-                setBackgroundColor(0xFFFFFFFF.toInt())
-            },
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
-        )
-        setContentView(frame)
+        root.addView(web, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        setContentView(root)
 
         web.settings.javaScriptEnabled = true
         web.settings.domStorageEnabled = true
         web.webViewClient = object : WebViewClient() {
-            override fun onPageStarted(v: WebView, url: String?, f: android.graphics.Bitmap?) {
+            override fun onPageStarted(v: WebView, url: String?, f: Bitmap?) {
                 v.removeCallbacks(export)
             }
             override fun onPageFinished(v: WebView, url: String?) {
                 v.removeCallbacks(export)
-                v.postDelayed(export, 1500) // wait for redirects / late rendering
+                v.postDelayed(export, 2000) // let redirects / late rendering settle
             }
         }
 
@@ -62,21 +65,17 @@ class ShareActivity : Activity() {
     }
 
     private fun doExport() {
+        status.text = "Creating PDF…"
         val title = web.title?.takeIf { it.isNotBlank() && !it.startsWith("http") } ?: "page"
         val dir = File(cacheDir, "pdfs").apply { mkdirs() }
         val out = File(dir, safeName(title).ifBlank { "page" } + ".pdf")
-        PdfExporter(web.createPrintDocumentAdapter(title)).export(out) { ok ->
-            runOnUiThread {
-                if (ok && out.length() > 0) {
-                    startActivity(
-                        Intent(this, ResultActivity::class.java).putExtra("path", out.absolutePath)
-                    )
-                } else {
-                    Toast.makeText(this, "PDF failed", Toast.LENGTH_LONG).show()
-                }
-                finish()
-            }
+        val ok = PdfRender.render(web, out, resources.displayMetrics.widthPixels)
+        if (ok) {
+            startActivity(Intent(this, ResultActivity::class.java).putExtra("path", out.absolutePath))
+        } else {
+            Toast.makeText(this, "PDF failed", Toast.LENGTH_LONG).show()
         }
+        finish()
     }
 
     override fun onDestroy() {

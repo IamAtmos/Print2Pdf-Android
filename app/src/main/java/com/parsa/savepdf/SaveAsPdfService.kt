@@ -1,10 +1,13 @@
 package com.parsa.savepdf
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
-import android.app.Notification
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
+import android.os.ParcelFileDescriptor
 import android.print.PrintAttributes
 import android.print.PrinterCapabilitiesInfo
 import android.print.PrinterId
@@ -12,10 +15,17 @@ import android.print.PrinterInfo
 import android.printservice.PrintJob
 import android.printservice.PrintService
 import android.printservice.PrinterDiscoverySession
+import android.widget.Toast
 import java.io.File
 import kotlin.concurrent.thread
 
 class SaveAsPdfService : PrintService() {
+
+    private fun toast(msg: String) {
+        Handler(Looper.getMainLooper()).post {
+            Toast.makeText(applicationContext, msg, Toast.LENGTH_LONG).show()
+        }
+    }
 
     override fun onCreatePrinterDiscoverySession(): PrinterDiscoverySession =
         object : PrinterDiscoverySession() {
@@ -49,8 +59,9 @@ class SaveAsPdfService : PrintService() {
 
     override fun onPrintJobQueued(printJob: PrintJob) {
         printJob.start()
-        val data = printJob.document.data
+        val data: ParcelFileDescriptor? = printJob.document.data
         if (data == null) {
+            toast("Save PDF: system sent no data")
             printJob.fail("No data")
             return
         }
@@ -59,17 +70,19 @@ class SaveAsPdfService : PrintService() {
             try {
                 val dir = File(cacheDir, "pdfs").apply { mkdirs() }
                 val out = File(dir, safeName(label).ifBlank { "document" } + ".pdf")
-                android.os.ParcelFileDescriptor.AutoCloseInputStream(data).use { input ->
+                ParcelFileDescriptor.AutoCloseInputStream(data).use { input ->
                     out.outputStream().use { input.copyTo(it) }
                 }
                 if (out.length() > 0) {
                     printJob.complete()
                     openResult(out)
                 } else {
+                    toast("Save PDF: system sent 0 bytes")
                     printJob.fail("Empty file")
                 }
-            } catch (e: Exception) {
-                printJob.fail(e.message)
+            } catch (e: Throwable) {
+                toast("Save PDF error: ${e.javaClass.simpleName} ${e.message}")
+                try { printJob.fail(e.message) } catch (_: Throwable) {}
             }
         }
     }
@@ -79,7 +92,6 @@ class SaveAsPdfService : PrintService() {
             .putExtra("path", file.absolutePath)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
-        // Notification as a fallback (newer Android blocks background activity starts)
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
             NotificationChannel("pdf", "PDF ready", NotificationManager.IMPORTANCE_HIGH)
@@ -97,6 +109,6 @@ class SaveAsPdfService : PrintService() {
                 .setAutoCancel(true)
                 .build()
         )
-        try { startActivity(intent) } catch (_: Exception) {}
+        try { startActivity(intent) } catch (_: Throwable) {}
     }
 }
