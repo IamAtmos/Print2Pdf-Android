@@ -69,13 +69,16 @@ class ShareActivity : Activity() {
         val title = web.title?.takeIf { it.isNotBlank() && !it.startsWith("http") } ?: "page"
         val dir = File(cacheDir, "pdfs").apply { mkdirs() }
         val out = File(dir, safeName(title).ifBlank { "page" } + ".pdf")
-        val ok = PdfRender.render(web, out, resources.displayMetrics.widthPixels)
-        if (ok) {
+        val err = PdfRender.render(web, out, resources.displayMetrics.widthPixels)
+        if (err == null) {
             startActivity(Intent(this, ResultActivity::class.java).putExtra("path", out.absolutePath))
+            finish()
         } else {
-            Toast.makeText(this, "PDF failed", Toast.LENGTH_LONG).show()
+            val freeMb = cacheDir.usableSpace / (1024 * 1024)
+            status.setTextIsSelectable(true)
+            status.textSize = 14f
+            status.text = "PDF failed\n$err\nfree space: $freeMb MB\nandroid ${android.os.Build.VERSION.SDK_INT}"
         }
-        finish()
     }
 
     override fun onDestroy() {
